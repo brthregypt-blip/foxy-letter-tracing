@@ -484,7 +484,7 @@ rim.position.z = -0.05; boardG.add(rim);
 const legL = new T.Mesh(new T.CylinderGeometry(0.09, 0.11, 1.4, 8), new T.MeshStandardMaterial({color:PAL.woodDark}));
 legL.position.set(-1.8, -2.5, -0.2); boardG.add(legL);
 const legR = legL.clone(); legR.position.x = 1.8; boardG.add(legR);
-const letterPlane = new T.Mesh(new T.PlaneGeometry(3.0, 3.0), new T.MeshBasicMaterial({transparent:true}));
+const letterPlane = new T.Mesh(new T.PlaneGeometry(3.35, 3.35), new T.MeshBasicMaterial({transparent:true}));
 letterPlane.position.z = 0.13; boardG.add(letterPlane);
 boardG.position.set(0, 2.6, 0);
 scene.add(boardG);
@@ -502,7 +502,7 @@ function extractDots(ch){
   const W = 360, H = 360;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d', {willReadFrequently:true});
-  x.font = `800 ${Math.round(H*0.68)}px "Baloo Bhaijaan 2","Segoe UI",Tahoma,Arial`;
+  x.font = `800 ${Math.round(H*0.74)}px "Baloo Bhaijaan 2","Segoe UI",Tahoma,Arial`;
   x.textAlign = 'center'; x.textBaseline = 'middle';
   x.fillText(ch, W/2, H/2);
   const data = x.getImageData(0, 0, W, H).data;
@@ -539,10 +539,10 @@ function startRound(){
   for (const d of dots) boardG.remove(d.mesh);
   dots = []; litCount = 0;
   // paint letter (light guide under dots)
-  letterPlane.material.map = textTexture(r.ch, {fg:'#EFE6D8', outline:null, fontScale:0.7});
+  letterPlane.material.map = textTexture(r.ch, {fg:'#EFE6D8', outline:null, fontScale:0.78});
   letterPlane.material.needsUpdate = true;
   const pts = extractDots(r.ch);
-  const planeSize = 3.0;
+  const planeSize = 3.35;
   for (const p of pts){
     const mesh = new T.Mesh(dotGeo, dotGray);
     const lx = (0.5 - p.px/360) * planeSize;      // canvas right = local -x
@@ -589,7 +589,7 @@ function roundDone(){
   SFX.ok();
   fox.userData.cheer();
   HUD.addStar(1);
-  letterPlane.material.map = textTexture(ROUNDS[round].ch, {fg:'#E2571E', outline:'#8A1538', fontScale:0.7});
+  letterPlane.material.map = textTexture(ROUNDS[round].ch, {fg:'#E2571E', outline:'#8A1538', fontScale:0.78});
   letterPlane.material.needsUpdate = true;
   for (const d of dots){ d.mesh.visible = false; }
   HUD.toast(['برافو! 🌟','جميل جداً! 💛','عظيم! 🎈','أنت رائع! 🦊'][(Math.random()*4)|0]);
