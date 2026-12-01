@@ -44,6 +44,14 @@
   #hud-confetti { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
   #hud-confetti span { position:absolute; top:-40px; animation:fall 3s ease-in forwards; }
   @keyframes fall { to { transform:translateY(110vh) rotate(340deg); opacity:0.6; } }
+  html.narrow #hud-title { font-size:14px; padding:5px 12px; }
+  html.narrow #hud-stars { font-size:14px; padding:5px 10px; }
+  html.narrow #hud-mute { width:38px; height:38px; font-size:17px; }
+  html.narrow #hud-prompt { font-size:16px; padding:7px 14px; white-space:normal; text-align:center; width:max-content; max-width:92vw; top:76px; }
+  html.narrow #hud-toast { font-size:16px; bottom:60px; max-width:90vw; }
+  html.narrow #win-card { padding:22px 24px; } html.narrow #win-title { font-size:26px; } html.narrow #win-sub { font-size:16px; }
+  html.short #hud-top { padding:6px 10px; } html.short #hud-progress { top:48px; } html.short #hud-prompt { top:62px; font-size:15px; padding:5px 14px; }
+  html.short #hud-toast { bottom:14px; } html.short #hud-title { font-size:14px; padding:4px 12px; }
 </style>
 <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }</script>
 </head>
@@ -79,7 +87,8 @@ const tickFns = [];
 function onTick(fn){ tickFns.push(fn); }
 
 function initScene(opts = {}) {
-  const o = Object.assign({camPos:[0,6.8,14], camLook:[0,1.6,0], groundColor:PAL.grass}, opts);
+  const o = Object.assign({camPos:[0,6.8,14], camLook:[0,1.6,0], groundColor:PAL.grass, fitHalf:7.2}, opts);
+  FIT.pos = new T.Vector3(...o.camPos); FIT.look = new T.Vector3(...o.camLook); FIT.half = o.fitHalf; FIT.halfV = o.fitHalfV || 0;
   renderer = new T.WebGLRenderer({antialias:true});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
   renderer.shadowMap.enabled = true;
@@ -130,10 +139,23 @@ function initScene(opts = {}) {
   return {renderer, scene, camera};
 }
 
+const FIT = {pos:null, look:null, half:7.2, halfV:0};
 function resize(){
-  camera.aspect = window.innerWidth / window.innerHeight;
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h;
+  // pull the camera back until the whole play area fits horizontally (portrait phones) and vertically (short landscape)
+  const dir = FIT.pos.clone().sub(FIT.look);
+  const d0 = dir.length();
+  const tv = Math.tan(T.MathUtils.degToRad(camera.fov/2));
+  const th = tv * camera.aspect;
+  let k = Math.max(1, FIT.half / (d0*th));
+  if (FIT.halfV) k = Math.max(k, FIT.halfV / (d0*tv));
+  camera.position.copy(FIT.look).add(dir.multiplyScalar(k));
+  camera.lookAt(FIT.look);
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(w, h);
+  document.documentElement.classList.toggle('narrow', w < 520);
+  document.documentElement.classList.toggle('short', h < 480);
 }
 
 // ---------- tiny tween engine ----------
@@ -465,7 +487,7 @@ function glowDisc(r=1, color=0xFFF3B0){
 }
 
 // ===== Game 1: تتبع الحروف (3D Letter Tracing) =====
-initScene({camPos:[0,4.6,10.8], camLook:[0,2.1,0]});
+initScene({camPos:[0,4.6,10.8], camLook:[0,2.1,0], fitHalf:3.7,fitHalfV:4.2});
 HUD.setTitle('تتبع الحروف ✏️');
 wireMute();
 
@@ -489,109 +511,82 @@ letterPlane.position.z = 0.13; boardG.add(letterPlane);
 boardG.position.set(0, 2.6, 0);
 scene.add(boardG);
 
-const fox = makeFox(1.1); fox.position.set(-4.6, 0, 1.2); fox.rotation.y = 0.5; scene.add(fox);
+const fox = makeFox(0.85); fox.position.set(-2.4, 0, 1.2); fox.rotation.y = 0.5; scene.add(fox);
 
-// tracing state
-let dots = [], round = 0, litCount = 0, tracing = false, planeMesh = letterPlane;
-const dotGeo = new T.SphereGeometry(0.075, 10, 8);
-const dotGray = new T.MeshStandardMaterial({color:0xD8D2C8, roughness:0.6});
-const dotNext = new T.MeshStandardMaterial({color:0xFF8A3D, roughness:0.4, emissive:0xFF8A3D, emissiveIntensity:0.5});
-const dotDone = new T.MeshStandardMaterial({color:0xFFC93C, roughness:0.3, emissive:0xFFC93C, emissiveIntensity:0.35});
+// tracing state: continuous line strokes over an outlined letter
+const S = 512, planeSize = 3.35;
+const guideC = document.createElement('canvas'); guideC.width = S; guideC.height = S;
+const strokeC = document.createElement('canvas'); strokeC.width = S; strokeC.height = S;
+const maskC = document.createElement('canvas'); maskC.width = S; maskC.height = S;
+const tmpC = document.createElement('canvas'); tmpC.width = S; tmpC.height = S;
+const gx = guideC.getContext('2d'), sx = strokeC.getContext('2d'), mx = maskC.getContext('2d', {willReadFrequently:true}), tx = tmpC.getContext('2d');
+const tex = new T.CanvasTexture(guideC); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 4;
+letterPlane.material.map = tex;
+const FONT = `800 ${Math.round(S*0.78)}px "Baloo Bhaijaan 2","Segoe UI",Tahoma,Arial`;
+let round = 0, tracing = false, checks = [], covered = 0, last = null, finished = false, dirty = true;
 
-function extractDots(ch){
-  const W = 360, H = 360;
-  const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const x = c.getContext('2d', {willReadFrequently:true});
-  x.font = `800 ${Math.round(H*0.74)}px "Baloo Bhaijaan 2","Segoe UI",Tahoma,Arial`;
-  x.textAlign = 'center'; x.textBaseline = 'middle';
-  x.fillText(ch, W/2, H/2);
-  const data = x.getImageData(0, 0, W, H).data;
-  const pts = [];
-  const spacing = 17;
-  const taken = new Set();
-  for (let py = 0; py < H; py += 4){
-    for (let px = 0; px < W; px += 4){
-      if (data[(py*W+px)*4+3] > 110){
-        const gx = Math.round(px/spacing), gy = Math.round(py/spacing);
-        let free = true;
-        for (let dx=-1; dx<=1 && free; dx++) for (let dy=-1; dy<=1 && free; dy++){
-          if (taken.has((gx+dx)+','+(gy+dy))) free = false;
-        }
-        if (free){ taken.add(gx+','+gy); pts.push({px, py}); }
-      }
-    }
-  }
-  // order: top to bottom, right to left (Arabic stroke habit)
-  pts.sort((a,b)=> (a.py - b.py) || (b.px - a.px));
-  // keep at most ~60 dots evenly
-  const maxDots = 60;
-  if (pts.length > maxDots){
-    const step = pts.length / maxDots, keep = [];
-    for (let i=0;i<maxDots;i++) keep.push(pts[Math.floor(i*step)]);
-    return keep;
-  }
+function drawLetter(c, ch){ c.font = FONT; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(ch, S/2, S/2 + S*0.04); }
+
+function buildChecks(){
+  const data = mx.getImageData(0, 0, S, S).data;
+  const pts = []; const step = 14;
+  for (let py = 0; py < S; py += step) for (let px = 0; px < S; px += step)
+    if (data[(py*S+px)*4+3] > 140) pts.push({px, py, hit:false});
   return pts;
+}
+
+function compose(){
+  gx.clearRect(0, 0, S, S);
+  // soft guide fill
+  gx.save(); gx.fillStyle = '#FFF1DC'; drawLetter(gx, ROUNDS[round].ch); gx.restore();
+  // painted stroke clipped to the letter shape
+  tx.clearRect(0, 0, S, S); tx.drawImage(strokeC, 0, 0);
+  tx.globalCompositeOperation = 'destination-in'; tx.drawImage(maskC, 0, 0); tx.globalCompositeOperation = 'source-over';
+  gx.drawImage(tmpC, 0, 0);
+  // outline path to follow
+  gx.save(); gx.font = FONT; gx.textAlign = 'center'; gx.textBaseline = 'middle';
+  gx.lineJoin = 'round'; gx.lineWidth = 7; gx.strokeStyle = finished ? '#8A1538' : '#C9884F'; gx.setLineDash(finished ? [] : [16, 12]);
+  gx.strokeText(ROUNDS[round].ch, S/2, S/2 + S*0.04); gx.restore();
+  tex.needsUpdate = true; dirty = false;
 }
 
 function startRound(){
   const r = ROUNDS[round];
-  // clear old dots
-  for (const d of dots) boardG.remove(d.mesh);
-  dots = []; litCount = 0;
-  // paint letter (light guide under dots)
-  letterPlane.material.map = textTexture(r.ch, {fg:'#EFE6D8', outline:null, fontScale:0.78});
-  letterPlane.material.needsUpdate = true;
-  const pts = extractDots(r.ch);
-  const planeSize = 3.35;
-  for (const p of pts){
-    const mesh = new T.Mesh(dotGeo, dotGray);
-    const lx = (0.5 - p.px/360) * planeSize;      // canvas right = local -x
-    const ly = (0.5 - p.py/360) * planeSize;
-    mesh.position.set(lx, ly, 0.16);
-    boardG.add(mesh);
-    dots.push({mesh, lit:false});
-  }
-  if (dots[0]) dots[0].mesh.material = dotNext;
-  HUD.setPrompt('تتبّع حرف ' + r.name + ' ✏️');
+  finished = false; covered = 0; last = null;
+  sx.clearRect(0, 0, S, S);
+  mx.clearRect(0, 0, S, S); mx.fillStyle = '#000'; drawLetter(mx, r.ch);
+  checks = buildChecks();
+  compose();
+  HUD.setPrompt('امشي بإصبعك على حرف ' + r.name + ' ✏️');
   HUD.progress(round, ROUNDS.length);
   speak('حرف ' + r.name);
 }
 
-onTick((t)=>{
-  const next = dots.find(d=>!d.lit);
-  if (next){
-    const s = 1 + Math.sin(t*6)*0.25;
-    next.mesh.scale.setScalar(s);
-  }
-});
-
-function lightDots(ray){
+function paintAt(ray){
+  if (finished) return;
   const hits = ray.intersectObject(letterPlane, false);
-  if (!hits.length) return;
+  if (!hits.length){ last = null; return; }
   const local = boardG.worldToLocal(hits[0].point.clone());
-  for (const d of dots){
-    if (d.lit) continue;
-    const dx = d.mesh.position.x - local.x, dy = d.mesh.position.y - local.y;
-    if (Math.hypot(dx, dy) < 0.24){
-      d.lit = true; litCount++;
-      d.mesh.material = dotDone;
-      d.mesh.scale.setScalar(1.5);
-      SFX.pop();
-      const next = dots.find(dd=>!dd.lit);
-      if (next) next.mesh.material = dotNext;
-      if (litCount === dots.length) roundDone();
-      break;
-    }
+  const px = (local.x/planeSize + 0.5) * S, py = (0.5 - local.y/planeSize) * S;
+  sx.lineCap = 'round'; sx.lineJoin = 'round'; sx.lineWidth = 46; sx.strokeStyle = '#FF8A3D';
+  sx.beginPath(); sx.moveTo(last ? last.x : px, last ? last.y : py); sx.lineTo(px, py); sx.stroke();
+  last = {x:px, y:py};
+  for (const c of checks){
+    if (!c.hit && Math.hypot(c.px-px, c.py-py) < 30){ c.hit = true; covered++; }
   }
+  dirty = true;
+  if (covered / checks.length >= 0.92) roundDone();
 }
 
+onTick(()=>{ if (dirty) compose(); });
+
 function roundDone(){
+  finished = true; tracing = false;
   SFX.ok();
   fox.userData.cheer();
   HUD.addStar(1);
-  letterPlane.material.map = textTexture(ROUNDS[round].ch, {fg:'#E2571E', outline:'#8A1538', fontScale:0.78});
-  letterPlane.material.needsUpdate = true;
-  for (const d of dots){ d.mesh.visible = false; }
+  sx.fillStyle = '#E2571E'; sx.fillRect(0, 0, S, S); // fill the whole letter
+  compose();
   HUD.toast(['برافو! 🌟','جميل جداً! 💛','عظيم! 🎈','أنت رائع! 🦊'][(Math.random()*4)|0]);
   round++;
   setTimeout(()=>{
@@ -602,9 +597,9 @@ function roundDone(){
 }
 
 makePointer(
-  (ray)=>{ tracing = true; lightDots(ray); },
-  (ray)=>{ if (tracing) lightDots(ray); },
-  ()=>{ tracing = false; }
+  (ray)=>{ tracing = true; last = null; SFX.pop(); paintAt(ray); },
+  (ray)=>{ if (tracing) paintAt(ray); },
+  ()=>{ tracing = false; last = null; }
 );
 
 document.fonts.ready.then(()=>{ HUD.hideLoader(); startRound(); });
